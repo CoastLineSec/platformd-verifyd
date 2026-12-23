@@ -1,0 +1,52 @@
+# User Verification
+
+`platformd-verifyd` implements the
+[`io.platformd.Verify` Varlink interface](../src/verify/io.platformd.Verify.varlink)
+on `/run/platformd-verifyd/io.platformd.Verify`. The service authenticates
+the user identified by the peer UID. It does not authorize an operation.
+
+## Selecting a session
+
+Set `sessionId` to the logind session ID if the operation belongs to a
+specific session. The session must belong to the caller, be active and
+local, and have `LockedHint` set to false. An ineligible session is never
+replaced by another session.
+
+An empty `sessionId` selects the calling process's session. If the process
+has no session, exactly one eligible session must exist for its UID.
+Pass a short description of the operation in `reason`. The service records
+this text in the journal and may display it with a password request.
+
+## Processing replies
+
+* `VerifyUser` returns the verification result directly.
+* `VerifyUserWithMessages` additionally reports PAM informational and error
+  messages.
+* `VerifyUserWithContext` provides the same messages and associates a
+  challenge, audience, and operation digest with the verification.
+
+For the latter two methods, set `more` to true. Expect up to 32 intermediate
+replies, each containing a `message` with at most 1024 bytes of `text`.
+Display messages as plain text. Neither an `info` nor an `error` message
+determines the outcome. Do not solicit a response. PAM password requests
+use the per-user systemd password interface.
+
+The final reply to a streaming call contains a `result` or a Varlink
+error. A complete result contains `verified`, `method`, and `realtimeUSec`.
+Check that `verified` is true. The `method` field identifies the PAM
+service, not the factor used. A lost connection does not establish success.
+
+## Cancellation and reporting
+
+Close the connection to cancel an outstanding call. The service also
+cancels verification if the session becomes ineligible. A new request for
+the same UID may return `Busy` until the previous worker has exited.
+
+Event submission to `platformd-trustd` is asynchronous. A successful reply
+does not imply that the event has been recorded. Applications requiring
+evidence for a particular operation must check for the matching context
+independently. Do not fall back to ordinary verification if contextual
+verification is unavailable.
+
+See [platformd-verifyd.service(8)](../man/platformd-verifyd.service.xml)
+for the context format and timeouts.

@@ -15,7 +15,7 @@ successful result may be submitted to platformd-trustd when it is available.
 - Meson 1.1 or newer
 - a C11 compiler
 
-## Build
+## Building
 
 ```sh
 meson setup build --prefix=/usr
@@ -32,13 +32,18 @@ The installed PAM service is `platformd-verify`. The default stack uses
 `-Dpamvendordir=PATH` selects the vendor PAM directory. The default is taken
 from `pam.pc`, with `${prefix}/lib/pam.d` as the fallback.
 
-The password interface is per-user, not per-session. PAM informational and error
-messages are displayed by `verifyctl` and recorded in the journal. A polkit
-authentication agent does not implement this password interface. Other clients
-must opt in to `VerifyUserWithMessages` to receive these messages; existing
-`VerifyUser` clients receive only the final outcome.
+## Usage
 
-See `platformd-verifyd.service(8)` and `verifyctl(1)` for details.
+```sh
+verifyctl verify
+```
+
+`verifyctl` displays PAM informational and error messages. Password and PIN
+requests use the per-user systemd password interface, not polkit.
+
+See [User Verification](docs/user-verification.md),
+[platformd-verifyd.service(8)](man/platformd-verifyd.service.xml), and
+[verifyctl(1)](man/verifyctl.xml).
 
 ## License
 

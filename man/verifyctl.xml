@@ -3,7 +3,7 @@
   "http://www.oasis-open.org/docbook/xml/4.5/docbookx.dtd">
 <!-- SPDX-License-Identifier: LGPL-2.1-or-later -->
 
-<refentry id="verifyctl" xmlns:xi="http://www.w3.org/2001/XInclude">
+<refentry id="verifyctl">
 
   <refentryinfo>
     <title>verifyctl</title>
@@ -26,9 +26,13 @@
   <refsynopsisdiv>
     <cmdsynopsis>
       <command>verifyctl</command>
-      <arg choice="opt" rep="repeat">OPTIONS</arg>
-      <arg choice="req">COMMAND</arg>
-      <arg choice="opt" rep="repeat">ARGS</arg>
+      <arg choice="opt">verify <arg choice="opt"><replaceable>REASON</replaceable></arg></arg>
+    </cmdsynopsis>
+    <cmdsynopsis>
+      <command>verifyctl</command>
+      <arg choice="plain">verify-context</arg>
+      <arg choice="plain"><replaceable>FILE</replaceable></arg>
+      <arg choice="opt"><replaceable>REASON</replaceable></arg>
     </cmdsynopsis>
   </refsynopsisdiv>
 
@@ -41,7 +45,11 @@
     in the <filename>platformd-verify</filename> PAM service. It is a client of the
     <constant>io.platformd.Verify</constant>
     <citerefentry><refentrytitle>varlink</refentrytitle><manvolnum>7</manvolnum></citerefentry>
-    interface. A user may only verify itself.</para>
+    interface. Only the calling user may be verified.</para>
+
+    <para>If specified, pass <replaceable>REASON</replaceable> as a single
+    argument of at most 256 bytes without ASCII control characters. The
+    service records the reason in the journal. Do not include secrets.</para>
   </refsect1>
 
   <refsect1>
@@ -51,7 +59,8 @@
       <varlistentry>
         <term><command>verify</command> <optional><replaceable>REASON</replaceable></optional></term>
         <listitem><para>Verify that the current user is present, optionally with a
-        human-readable <replaceable>REASON</replaceable>. Prints whether the user
+        human-readable <replaceable>REASON</replaceable>. This is the default
+        if no command is specified. Prints whether the user
         was verified and the PAM service that ran. PAM informational and error
         messages are printed to standard error while verification is running.
         No authentication responses are read or displayed by this command.
@@ -97,15 +106,22 @@
 
   <refsect1>
     <title>Exit status</title>
-    <para>0 is returned if the user was verified, a non-zero code otherwise.
-    This status does not report whether an authentication event was recorded
-    or accepted by a remote verifier.</para>
+    <para>Both verification commands return 0 if the user was verified
+    and a non-zero exit status otherwise. An incomplete or invalid result
+    is treated as a failure. The exit status does not indicate whether an
+    authentication event was recorded or accepted by a remote verifier.</para>
   </refsect1>
 
   <refsect1>
     <title>Environment</title>
 
     <variablelist>
+      <varlistentry>
+        <term><varname>$PLATFORMD_VERIFY_SOCKET</varname></term>
+        <listitem><para>If nonempty, use this Varlink socket address instead
+        of the socket under <varname>$PLATFORMD_VERIFYD_RUNTIME</varname>.</para></listitem>
+      </varlistentry>
+
       <varlistentry>
         <term><varname>$PLATFORMD_VERIFYD_RUNTIME</varname></term>
         <listitem><para>The directory holding the
