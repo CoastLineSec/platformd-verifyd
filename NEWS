@@ -1,6 +1,16 @@
 platformd-verifyd NEWS
 ======================
 
+CHANGES WITH 0.1.6:
+
+        * platformd-verifyd now supplies an icon name when requesting a
+          password or PIN through io.systemd.AskPassword. Whether the icon
+          is displayed depends on the password agent.
+
+        * The documentation now describes session selection, the delivery
+          of PAM messages and the submission of verification events to
+          platformd-trustd.
+
 CHANGES WITH 0.1.5:
 
         * platformd-verifyd now checks that the session user name matches
