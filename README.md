@@ -1,3 +1,5 @@
+![platformd](docs/platformd-logo.png)
+
 # platformd-verifyd
 
 platformd-verifyd verifies the presence of the calling user through a
