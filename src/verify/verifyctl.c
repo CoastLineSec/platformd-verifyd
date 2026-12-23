@@ -242,8 +242,13 @@ static int cmd_verify(const char *reason, const char *context_path) {
 int main(int argc, char *argv[]) {
         const char *cmd = argc > 1 ? argv[1] : "verify";
 
-        if (streq(cmd, "verify"))
+        if (streq(cmd, "verify")) {
+                if (argc > 3) {
+                        fputs("verifyctl: expected verify [REASON]\n", stderr);
+                        return EXIT_FAILURE;
+                }
                 return cmd_verify(argc > 2 ? argv[2] : NULL, NULL);
+        }
         if (streq(cmd, "verify-context")) {
                 if (argc < 3 || argc > 4) {
                         fputs("verifyctl: expected verify-context FILE [REASON]\n", stderr);

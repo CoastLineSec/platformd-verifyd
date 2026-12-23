@@ -27,6 +27,10 @@ timeout 1 "$VERIFYD" --version | grep -q platformd-verifyd || exit 1
 if timeout 1 "$VERIFYD" --invalid-option >/dev/null 2>&1; then
         exit 1
 fi
+if R=$(timeout 1 "$VERIFYCTL" verify reason extra 2>&1); then
+        exit 1
+fi
+echo "$R" | grep -Fq 'expected verify [REASON]' || exit 1
 [ ! -e "$SOCK" ] || exit 1
 cleanup() {
         if [ -n "$PID" ]; then
