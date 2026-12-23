@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 
+#undef NDEBUG
+
 #include "verify-util.h"
 
 #include <assert.h>
