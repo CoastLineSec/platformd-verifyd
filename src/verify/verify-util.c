@@ -170,6 +170,7 @@ static int ask_password(
 
         r = sd_json_buildo(&parameters,
                 SD_JSON_BUILD_PAIR("message", SD_JSON_BUILD_STRING(message)),
+                SD_JSON_BUILD_PAIR("icon", SD_JSON_BUILD_STRING("io.platformd.Verify")),
                 SD_JSON_BUILD_PAIR("id", SD_JSON_BUILD_STRING(id)),
                 SD_JSON_BUILD_PAIR("timeoutUSec", SD_JSON_BUILD_UNSIGNED(context->timeout_usec)),
                 SD_JSON_BUILD_PAIR("acceptCached", SD_JSON_BUILD_BOOLEAN(false)),

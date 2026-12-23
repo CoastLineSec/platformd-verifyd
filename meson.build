@@ -42,3 +42,4 @@ if pam_vendor_dir == ''
 endif
 install_data('pam/platformd-verify', install_dir : pam_vendor_dir)
 install_data('src/verify/io.platformd.Verify.varlink', install_dir : get_option('datadir') / 'varlink')
+install_data('src/verify/io.platformd.Verify.png', install_dir : get_option('datadir') / 'icons/hicolor/512x512/apps')

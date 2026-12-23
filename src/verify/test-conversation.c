@@ -45,6 +45,9 @@ static int method_ask(
                 return sd_varlink_error(link, "io.test.InvalidRequest", NULL);
         if (sd_json_variant_by_key(parameters, "keyname"))
                 return sd_varlink_error(link, "io.test.InvalidRequest", NULL);
+        v = sd_json_variant_by_key(parameters, "icon");
+        if (!sd_json_variant_is_string(v) || strcmp(sd_json_variant_string(v), "io.platformd.Verify") != 0)
+                return sd_varlink_error(link, "io.test.InvalidRequest", NULL);
         v = sd_json_variant_by_key(parameters, "message");
         if (!v || !sd_json_variant_is_string(v))
                 return sd_varlink_error(link, "io.test.InvalidRequest", NULL);

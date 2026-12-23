@@ -33,6 +33,7 @@ run meson test -C "$check_dir/build" --print-errorlogs
 run meson install -C "$check_dir/build" --no-rebuild --destdir="$check_dir/stage"
 test -x "$check_dir/stage/usr/libexec/platformd-verifyd"
 test -f "$check_dir/stage/usr/share/varlink/io.platformd.Verify.varlink"
+test -s "$check_dir/stage/usr/share/icons/hicolor/512x512/apps/io.platformd.Verify.png"
 test -f "$check_dir/stage/usr/share/man/man8/platformd-verifyd.service.8"
 (
         cd -- "$check_dir/build/man"
