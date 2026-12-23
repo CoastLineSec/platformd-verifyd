@@ -562,7 +562,7 @@ static void verification_complete(Verification *v) {
                                         NULL);
         }
 
-        if (verified && !v->client_gone && (!v->context || reply_status >= 0))
+        if (verified && !v->client_gone && reply_status >= 0)
                 submit_to_trustd(v, verification_boottime, verification_realtime);
         verification_free(v);
 }

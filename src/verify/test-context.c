@@ -203,7 +203,7 @@ static void test_completion(unsigned mode) {
         fprintf(stderr, "context completion case %u\n", mode);
         assert(v);
         replies = errors = calls = legacy_calls = 0;
-        fail_reply = mode == 5;
+        fail_reply = mode == 5 || mode == 11;
         fail_authority = mode == 6;
         hold_authority = mode == 9;
         replied_verified = false;
@@ -217,7 +217,7 @@ static void test_completion(unsigned mode) {
         v->result_status = mode == 1 ? WORKER_AUTH_FAILED : EXIT_SUCCESS;
         v->cancelled = mode == 2;
         v->client_gone = mode == 4;
-        if (mode != 7)
+        if (mode != 7 && mode != 11)
                 assert(verify_context_parse(value, &v->context) >= 0);
         sd_json_variant_unref(value);
         g_verifications = v;
@@ -302,6 +302,7 @@ int main(void) {
                 test_completion(i);
         test_completion(9);
         test_completion(10);
+        test_completion(11);
         test_submission_limit();
         assert(sd_varlink_server_shutdown(server) >= 0);
         sd_varlink_server_unref(server);
