@@ -650,6 +650,12 @@ static void on_disconnect(sd_varlink_server *server, sd_varlink *link, void *use
                 }
 }
 
+static bool user_matches_uid(uid_t uid, const char *user) {
+        struct passwd *pw = getpwuid(uid);
+
+        return pw && pw->pw_name && *pw->pw_name && streq(pw->pw_name, user);
+}
+
 static int worker_run(uid_t uid, const char *user, const char *reason, int message_fd) {
         VerifyMessageState messages = { .fd = message_fd };
         VerifyConversationContext context = {
@@ -660,15 +666,13 @@ static int worker_run(uid_t uid, const char *user, const char *reason, int messa
                 .messages = message_fd >= 0 ? &messages : NULL,
         };
         struct pam_conv conversation = { verify_pam_conversation, &context };
+        const void *authenticated_user = NULL;
         const char *confdir;
         pam_handle_t *pamh = NULL;
-        struct passwd *pw;
         int r;
 
-        pw = getpwuid(uid);
-        if (!pw || !pw->pw_name)
+        if (!user_matches_uid(uid, user))
                 return WORKER_SETUP_FAILED;
-        user = pw->pw_name;
         confdir = getenv("PLATFORMD_VERIFY_PAM_CONFDIR");
         if (confdir && *confdir)
                 r = pam_start_confdir("platformd-verify", user, &conversation, confdir, &pamh);
@@ -678,6 +682,10 @@ static int worker_run(uid_t uid, const char *user, const char *reason, int messa
                 return WORKER_SETUP_FAILED;
 
         r = pam_authenticate(pamh, 0);
+        if (r == PAM_SUCCESS &&
+            (pam_get_item(pamh, PAM_USER, &authenticated_user) != PAM_SUCCESS ||
+             !authenticated_user || !streq(user, authenticated_user) || !user_matches_uid(uid, user)))
+                r = PAM_AUTH_ERR;
         (void) pam_end(pamh, r);
         if (messages.failed)
                 return WORKER_MESSAGE_FAILED;
@@ -782,9 +790,12 @@ static int verification_start(Verification *v) {
         int r;
 
 #ifdef VERIFYD_TESTING
-        if (test_session_id())
-                v->user = strdup("test-user");
-        else
+        if (test_session_id()) {
+                struct passwd *pw = getpwuid(v->uid);
+
+                if (pw && pw->pw_name)
+                        v->user = strdup(pw->pw_name);
+        } else
 #endif
                 (void) sd_session_get_username(v->session, &v->user);
         if (!v->user)

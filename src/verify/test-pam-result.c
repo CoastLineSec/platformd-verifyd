@@ -58,6 +58,8 @@ int main(int argc, char **argv) {
         } cases[] = {
                 { "permit",             NULL,     EXIT_SUCCESS              },
                 { "deny",               NULL,     WORKER_AUTH_FAILED        },
+                { "change-user",        NULL,     WORKER_AUTH_FAILED        },
+                { "clear-user",         NULL,     WORKER_AUTH_FAILED        },
                 { "prompt Password",    NULL,     EXIT_SUCCESS              },
                 { "prompt Unavailable", NULL,     WORKER_PROMPT_UNAVAILABLE },
                 { "prompt Timeout",     NULL,     WORKER_PROMPT_TIMED_OUT   },
@@ -73,12 +75,18 @@ int main(int argc, char **argv) {
                 { "prompt Malformed",   "deny",   WORKER_PROMPT_UNAVAILABLE },
         };
         _cleanup_free_ char *directory = NULL, *config = NULL, *socket_path = NULL, *module = NULL;
+        _cleanup_free_ char *user = NULL;
+        struct passwd *pw;
         const char *tmpdir;
         int ready[2], status;
         pid_t pid;
         char c;
 
         assert(argc == 2);
+        pw = getpwuid(getuid());
+        assert(pw && pw->pw_name);
+        user = strdup(pw->pw_name);
+        assert(user);
         module = realpath(argv[1], NULL);
         assert(module && !strpbrk(module, " \t\n\r"));
         tmpdir = getenv("TMPDIR");
@@ -115,7 +123,7 @@ int main(int argc, char **argv) {
                         assert(fprintf(f, "auth required %s %s\n", module, cases[i].fallback) > 0);
                 assert(fclose(f) == 0);
 
-                r = worker_run(getuid(), "test-user", "PAM result test", -1);
+                r = worker_run(getuid(), user, "PAM result test", -1);
                 fprintf(stderr, "%s, fallback=%s: %d (expected %d)\n",
                         cases[i].arguments, cases[i].fallback ?: "none", r, cases[i].expected);
                 assert(r == cases[i].expected);
@@ -127,9 +135,10 @@ int main(int argc, char **argv) {
 
                 assert(f && fprintf(f, "auth required %s messages\n", module) > 0);
                 assert(fclose(f) == 0);
-                assert(worker_run(getuid(), "test-user", "legacy messages", -1) == EXIT_SUCCESS);
+                assert(worker_run(getuid(), "wrong/user", "session mismatch", -1) == WORKER_SETUP_FAILED);
+                assert(worker_run(getuid(), user, "legacy messages", -1) == EXIT_SUCCESS);
                 assert(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, pair) == 0);
-                assert(worker_run(getuid(), "test-user", "stream overflow", pair[1]) == WORKER_MESSAGE_FAILED);
+                assert(worker_run(getuid(), user, "stream overflow", pair[1]) == WORKER_MESSAGE_FAILED);
                 close(pair[0]);
                 close(pair[1]);
         }

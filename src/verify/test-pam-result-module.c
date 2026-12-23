@@ -46,6 +46,10 @@ int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, const char **ar
                 return PAM_SUCCESS;
         if (argc == 1 && strcmp(argv[0], "deny") == 0)
                 return PAM_AUTH_ERR;
+        if (argc == 1 && strcmp(argv[0], "change-user") == 0)
+                return pam_set_item(pamh, PAM_USER, "wrong/user");
+        if (argc == 1 && strcmp(argv[0], "clear-user") == 0)
+                return pam_set_item(pamh, PAM_USER, NULL);
         if (argc == 1 && strcmp(argv[0], "messages") == 0) {
                 const struct pam_conv *conversation;
                 const struct pam_message message = { PAM_TEXT_INFO, "message limit test" };
