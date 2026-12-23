@@ -35,6 +35,7 @@ static void run_case(unsigned mode) {
         sd_varlink *link = NULL;
         sd_json_variant *parameters = NULL, *result = NULL;
         char *error = NULL;
+        bool contextual = mode >= 7 && mode != 13;
         int pair[2], r, status;
         pid_t child;
 
@@ -46,12 +47,13 @@ static void run_case(unsigned mode) {
                 char c;
 
                 close(pair[0]);
-                read_request(pair[1], mode >= 7 ? "\"method\":\"io.platformd.Verify.VerifyUserWithContext\"" :
+                read_request(pair[1], contextual ? "\"method\":\"io.platformd.Verify.VerifyUserWithContext\"" :
                                                  "\"method\":\"io.platformd.Verify.VerifyUserWithMessages\"");
-                if (mode == 0) {
+                if (mode == 0 || mode == 13) {
                         send_reply(pair[1], missing);
                         read_request(pair[1], "\"method\":\"io.platformd.Verify.VerifyUser\"");
-                        send_reply(pair[1], "{\"parameters\":{\"verified\":true,\"method\":\"platformd-verify\",\"realtimeUSec\":1}}");
+                        send_reply(pair[1], mode == 13 ? "{\"parameters\":{\"verified\":true}}" :
+                                   "{\"parameters\":{\"verified\":true,\"method\":\"platformd-verify\",\"realtimeUSec\":1}}");
                 } else if (mode == 1 || mode == 4 || mode == 8) {
                         send_reply(pair[1], progress);
                         send_reply(pair[1], mode == 1 ? missing :
@@ -64,6 +66,12 @@ static void run_case(unsigned mode) {
                         send_reply(pair[1], "{\"parameters\":{\"message\":{\"style\":\"info\",\"text\":\"bad\\u001btext\"}},\"continues\":true}");
                 else if (mode == 6)
                         send_reply(pair[1], "{\"parameters\":{\"message\":{\"style\":\"info\",\"text\":\"bad\"},\"result\":{\"verified\":true}}}");
+                else if (mode == 10)
+                        send_reply(pair[1], "{\"parameters\":{\"result\":{\"verified\":true,\"realtimeUSec\":1}}}");
+                else if (mode == 11)
+                        send_reply(pair[1], "{\"parameters\":{\"result\":{\"verified\":true,\"method\":\"other\",\"realtimeUSec\":1}}}");
+                else if (mode == 12)
+                        send_reply(pair[1], "{\"parameters\":{\"result\":{\"verified\":true,\"method\":\"platformd-verify\",\"realtimeUSec\":-1}}}");
                 else {
                         close(pair[1]);
                         _exit(EXIT_SUCCESS);
@@ -79,7 +87,7 @@ static void run_case(unsigned mode) {
         assert(sd_json_buildo(&parameters,
                               SD_JSON_BUILD_PAIR_STRING("sessionId", "test"),
                               SD_JSON_BUILD_PAIR_STRING("reason", "test")) >= 0);
-        r = verify_with_messages(link, parameters, mode >= 7, &result, &error);
+        r = verify_with_messages(link, parameters, contextual, &result, &error);
         fprintf(stderr, "client result %d, error=%s\n", r, error ?: "none");
         if (mode == 0 || mode == 4 || mode == 8)
                 assert(r >= 0 && !error && sd_json_variant_boolean(sd_json_variant_by_key(result, "verified")));
@@ -146,7 +154,7 @@ static void test_context_file(void) {
 
 int main(void) {
         test_context_file();
-        for (unsigned i = 0; i < 10; i++)
+        for (unsigned i = 0; i < 14; i++)
                 run_case(i);
         return EXIT_SUCCESS;
 }

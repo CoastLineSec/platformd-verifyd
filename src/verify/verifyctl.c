@@ -79,6 +79,18 @@ fail:
         return 0;
 }
 
+static bool verification_result_valid(sd_json_variant *result) {
+        sd_json_variant *method, *realtime;
+
+        if (!sd_json_variant_is_object(result) || sd_json_variant_elements(result) != 6)
+                return false;
+        method = sd_json_variant_by_key(result, "method");
+        realtime = sd_json_variant_by_key(result, "realtimeUSec");
+        return sd_json_variant_is_boolean(sd_json_variant_by_key(result, "verified")) &&
+               sd_json_variant_is_string(method) && streq(sd_json_variant_string(method), "platformd-verify") &&
+               sd_json_variant_is_integer(realtime) && sd_json_variant_integer(realtime) > 0;
+}
+
 static int verify_with_messages(sd_varlink *link, sd_json_variant *params, bool contextual,
                                 sd_json_variant **ret, char **ret_error) {
         VerificationReply reply = {};
@@ -112,6 +124,8 @@ static int verify_with_messages(sd_varlink *link, sd_json_variant *params, bool 
                                 r = -ENOMEM;
                 }
         }
+        if (r >= 0 && !reply.error && !verification_result_valid(reply.result))
+                r = -EPROTO;
         *ret = reply.result;
         *ret_error = reply.error;
         return r;
@@ -174,7 +188,6 @@ static int cmd_verify(const char *reason, const char *context_path) {
         _cleanup_free_ char *err = NULL;
         const char *sock = getenv("PLATFORMD_VERIFY_SOCKET");
         const char *dir = getenv("PLATFORMD_VERIFYD_RUNTIME");
-        sd_json_variant *v;
         bool verified;
         int r;
 
@@ -220,15 +233,9 @@ static int cmd_verify(const char *reason, const char *context_path) {
                 return EXIT_FAILURE;
         }
 
-        v = sd_json_variant_by_key(reply, "verified");
-        if (!sd_json_variant_is_boolean(v)) {
-                fprintf(stderr, "verifyctl: invalid verification result\n");
-                return EXIT_FAILURE;
-        }
-        verified = sd_json_variant_boolean(v);
-        v = sd_json_variant_by_key(reply, "method");
+        verified = sd_json_variant_boolean(sd_json_variant_by_key(reply, "verified"));
         printf("verified: %s   method: %s\n", verified ? "yes" : "no",
-               v && sd_json_variant_is_string(v) ? sd_json_variant_string(v) : "-");
+               sd_json_variant_string(sd_json_variant_by_key(reply, "method")));
         return verified ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
