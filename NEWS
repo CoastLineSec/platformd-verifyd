@@ -1,6 +1,20 @@
 platformd-verifyd NEWS
 ======================
 
+CHANGES WITH 0.1.5:
+
+        * platformd-verifyd now checks that the session user name matches
+          the account for the session UID before and after authentication.
+          Verification fails if PAM_USER is unset or differs from the
+          session user name when authentication completes.
+
+        * Successful verifications are no longer reported to platformd-trustd
+          if sending the reply to the caller fails.
+
+        * verifyctl now rejects incomplete or invalid verification results.
+          The verify command accepts at most one argument. Reasons containing
+          spaces must be passed as a single argument.
+
 CHANGES WITH 0.1.4:
 
         * Added VerifyUserWithMessages(), which streams PAM informational and
