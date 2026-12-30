@@ -109,8 +109,9 @@
     <function>VerifyUser</function> and <function>VerifyUserWithMessages</function>
     use <function>SubmitAuthEvent</function>.
     <function>VerifyUserWithContext</function> uses
-    <function>SubmitVerificationEvent</function> with the caller's user name,
-    UID, session ID, immutable context, and two timestamps.
+    <function>SubmitVerificationEvent</function> with the user name and UID of
+    the caller, the ID of the selected session, the immutable context, and two
+    timestamps.
     <varname>verificationBoottimeUSec</varname> and
     <varname>verificationRealtimeUSec</varname> are sampled using
     <constant>CLOCK_BOOTTIME</constant> and <constant>CLOCK_REALTIME</constant>,
@@ -154,14 +155,16 @@
     <para><constant>NoSession</constant> is returned if no logind session can be
     resolved. <constant>AmbiguousSession</constant> is returned if more than one
     eligible session remains. <constant>SessionNotEligible</constant> is returned
-    if the caller's session or an explicitly named session is ineligible,
-    the system is preparing for sleep, or the sleep state is unknown.
+    if the caller's session or an explicitly named session is remote, inactive
+    or otherwise not eligible, the system is preparing for sleep, or the sleep
+    state is unknown.
     The service reads <varname>PreparingForSleep</varname> at startup and
     when logind acquires its bus name.
     <constant>PromptUnavailable</constant> reports that a compatible password
     agent could not accept a prompt. <constant>VerificationTimedOut</constant>
-    and <constant>VerificationCancelled</constant> report deadline and
-    cancellation failures.</para>
+    reports expiry of the deadline. <constant>VerificationCancelled</constant>
+    is returned if either session is locked or verification is otherwise
+    cancelled.</para>
   </refsect1>
 
   <refsect1>
