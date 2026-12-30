@@ -10,9 +10,12 @@ interface io.platformd.Verify
 # name), so a process may only verify itself. On
 # success the verification may be recorded with platformd-trustd. sessionId
 # names an active, local, logind-reported unlocked user session owned by the
-# caller. If it is empty, the peer process session is used, or exactly one
-# eligible session is selected. An invalid explicit session is not replaced by
-# another session. reason is bounded descriptive text and does not identify a
+# caller. The peer's own session, if any, must also be eligible. An empty
+# sessionId selects the peer's session. Only if the peer has no session does
+# an empty sessionId select the sole eligible session for the UID. Other
+# lookup errors deny verification. Locality describes the selected session,
+# not the caller's location. An explicit session is never replaced.
+# reason is bounded descriptive text and does not identify a
 # trusted client. The PAM conversation runs in a worker and the reply arrives
 # when the factor completes. One request per user may run at a time, with a
 # bounded number across the machine. The request is cancelled when its client

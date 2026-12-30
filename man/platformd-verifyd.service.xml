@@ -43,10 +43,16 @@
     <para>The user verified is always the caller's own, taken from the peer
     credentials of the connection rather than from a claimed name. The target
     must be an active, local, logind-reported unlocked session owned by that
-    user. An explicitly named session is never replaced by another session. If
-    no session is named, the service uses the caller's eligible session. If the
-    caller is not associated with a session, the service selects the only
-    eligible session for the caller.</para>
+    user. If the caller belongs to a session, it must be eligible even if
+    the caller names another session. The service never replaces an
+    explicitly named session. If no session is named, the service uses
+    the calling process's session.</para>
+
+    <para>A process without a logind session may name an eligible session.
+    If none is named, exactly one eligible session must exist for the UID.
+    Other session lookup errors deny verification. Processes started by the
+    user service manager may have no session. Locality describes the selected
+    session, not the caller's location.</para>
 
     <para>The service drives PAM and therefore runs privileged. It announces
     readiness through
@@ -146,7 +152,7 @@
     <para><constant>NoSession</constant> is returned if no logind session can be
     resolved. <constant>AmbiguousSession</constant> is returned if more than one
     eligible session remains. <constant>SessionNotEligible</constant> is returned
-    if an explicitly named session is not eligible.
+    if the caller's session or an explicitly named session is ineligible.
     <constant>PromptUnavailable</constant> reports that a compatible password
     agent could not accept a prompt. <constant>VerificationTimedOut</constant>
     and <constant>VerificationCancelled</constant> report deadline and

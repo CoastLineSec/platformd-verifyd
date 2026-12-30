@@ -7,13 +7,24 @@ the user identified by the peer UID. It does not authorize an operation.
 
 ## Selecting a session
 
-Set `sessionId` to the logind session ID if the operation belongs to a
-specific session. The session must belong to the caller, be active and
-local, and have `LockedHint` set to false. An ineligible session is never
-replaced by another session.
+An eligible logind session belongs to the caller's UID, is active and
+local, and has `LockedHint` set to false. If the calling process belongs
+to a session, that session must be eligible even when `sessionId` names
+a different session.
 
-An empty `sessionId` selects the calling process's session. If the process
-has no session, exactly one eligible session must exist for its UID.
+Set `sessionId` to request a specific eligible session. The service never
+substitutes another session. An empty `sessionId` selects the calling
+process's session.
+
+If logind reports that the process has no session (`-ENODATA`), the
+process may still name an eligible session. In this case an empty
+`sessionId` requires exactly one eligible session for the UID. Other
+lookup errors deny verification.
+
+Processes started by the shared user service manager may have no session,
+regardless of where the request originated. Locality is a property of the
+selected session, not proof of the caller's location.
+
 Pass a short description of the operation in `reason`. The service records
 this text in the journal and may display it with a password request.
 

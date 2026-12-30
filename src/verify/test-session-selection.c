@@ -13,6 +13,7 @@
 #define sd_pid_get_session test_pid_get_session
 #define sd_varlink_get_peer_uid test_varlink_get_peer_uid
 #define sd_varlink_get_peer_pid test_varlink_get_peer_pid
+#define verify_worker_fork test_worker_fork
 #define main verifyd_main
 #include "verifyd.c"
 #undef main
@@ -20,7 +21,9 @@
 #define SESSION_PATH "/org/freedesktop/login1/session/"
 
 static bool first_locked, second_locked, malformed, unavailable, delayed, relock, accepted;
-static unsigned first_queries, second_queries, n_sessions = 2;
+static bool second_remote, second_inactive;
+static int peer_error;
+static unsigned first_queries, second_queries, enumerations, n_sessions = 2;
 static const char *peer_session, *result_error;
 static const char *first_state = "active", *second_state = "active", *session_class = "user";
 static char completed_session[32];
@@ -52,10 +55,16 @@ int test_session_get_state(const char *session, char **state) {
         return *state ? 0 : -ENOMEM;
 }
 
-int test_session_is_active(const char *session) { return 1; }
-int test_session_is_remote(const char *session) { return 0; }
+int test_session_is_active(const char *session) {
+        return !(second_inactive && streq(session, "second"));
+}
+
+int test_session_is_remote(const char *session) {
+        return second_remote && streq(session, "second");
+}
 
 int test_uid_get_sessions(uid_t uid, int active, char ***sessions) {
+        enumerations++;
         *sessions = calloc(n_sessions + 1, sizeof(char *));
         assert(*sessions);
         for (unsigned i = 0; i < n_sessions; i++) {
@@ -66,10 +75,16 @@ int test_uid_get_sessions(uid_t uid, int active, char ***sessions) {
 }
 
 int test_pid_get_session(pid_t pid, char **session) {
+        if (peer_error)
+                return peer_error;
         if (!peer_session)
                 return -ENODATA;
         *session = strdup(peer_session);
         return *session ? 0 : -ENOMEM;
+}
+
+pid_t test_worker_fork(int preserve_fd) {
+        abort();
 }
 
 int test_varlink_get_peer_uid(sd_varlink *link, uid_t *uid) {
@@ -131,7 +146,7 @@ static void request(const char *session) {
 
 static void start_request(const char *session, uint64_t timeout) {
         assert(!g_verifications && !g_n_verifications && !pending);
-        first_queries = second_queries = 0;
+        first_queries = second_queries = enumerations = 0;
         accepted = false;
         result_error = NULL;
         completed_session[0] = 0;
@@ -153,6 +168,73 @@ static void await_request(void) {
         for (unsigned i = 0; !pending && i < 500; i++)
                 assert(sd_event_run(g_event, 10000) >= 0);
         assert(pending);
+}
+
+static void expect_denied(const char *session, const char *error) {
+        start_request(session, 5000000);
+        assert(!g_verifications && !g_n_verifications && !accepted && !*completed_session);
+        assert(result_error && streq(result_error, error));
+        assert(enumerations == 0 && first_queries == 0 && second_queries == 0);
+}
+
+static void test_peer_selection(void) {
+        static const char *const targets[] = { "", "first" };
+
+        for (size_t i = 0; i < sizeof targets / sizeof targets[0]; i++) {
+                const char *target = targets[i];
+
+                second_remote = true;
+                peer_session = "second";
+                expect_denied(target, "io.platformd.Verify.SessionNotEligible");
+
+                peer_session = "first";
+                start_request(target, 5000000);
+                await_completion();
+                assert(accepted && !result_error && streq(completed_session, "first"));
+                assert(enumerations == 0 && first_queries == 1 && second_queries == 0);
+
+                peer_session = NULL;
+                start_request(target, 5000000);
+                await_completion();
+                assert(accepted && !result_error && streq(completed_session, "first"));
+                assert(enumerations == !*target && first_queries == (*target ? 1U : 2U) && second_queries == 0);
+
+                peer_error = -EIO;
+                expect_denied(target, "io.platformd.Verify.NoSession");
+                peer_error = 0;
+
+                second_remote = false;
+                second_inactive = true;
+                peer_session = "second";
+                expect_denied(target, "io.platformd.Verify.SessionNotEligible");
+                second_inactive = false;
+        }
+
+        peer_session = "first";
+        second_remote = true;
+        expect_denied("second", "io.platformd.Verify.SessionNotEligible");
+        second_remote = false;
+
+        peer_session = "second";
+        second_locked = true;
+        start_request("first", 5000000);
+        await_completion();
+        assert(!accepted && streq(result_error, "io.platformd.Verify.VerificationCancelled"));
+        assert(first_queries == 0 && second_queries == 1);
+        second_locked = false;
+
+        unavailable = true;
+        start_request("first", 5000000);
+        await_completion();
+        assert(!accepted && streq(result_error, "io.platformd.Verify.VerificationCancelled"));
+        assert(first_queries == 0 && second_queries == 1);
+        unavailable = false;
+
+        start_request("first", 5000000);
+        await_completion();
+        assert(accepted && !result_error && streq(completed_session, "first"));
+        assert(first_queries == 1 && second_queries == 1);
+        peer_session = NULL;
 }
 
 int main(void) {
@@ -184,6 +266,8 @@ int main(void) {
         assert(sd_bus_attach_event(g_bus, g_event, 0) >= 0);
         assert(sd_bus_match_signal(g_bus, NULL, "org.freedesktop.DBus", "/org/freedesktop/DBus",
                                    "org.freedesktop.DBus", "NameOwnerChanged", on_logind_owner_changed, NULL) >= 0);
+
+        test_peer_selection();
 
         first_state = "closing";
         start_request("first", 5000000);

@@ -66,6 +66,7 @@ struct Verification {
         char *reason;
         char *session;
         char *session_path;
+        char *peer_session_path;
         char **candidate_sessions;
         char *candidate_path;
         size_t candidate_index;
@@ -185,6 +186,7 @@ static int select_session(
                 const char *requested,
                 char **ret_session,
                 char **ret_path,
+                char **ret_peer_path,
                 char ***ret_candidates) {
 
         _cleanup_free_ char *peer_session = NULL, *selected = NULL, *path = NULL;
@@ -193,6 +195,7 @@ static int select_session(
 
         *ret_session = NULL;
         *ret_path = NULL;
+        *ret_peer_path = NULL;
         *ret_candidates = NULL;
 
 #ifdef VERIFYD_TESTING
@@ -221,21 +224,28 @@ static int select_session(
                 selected = strdup(requested);
                 if (!selected)
                         return -ENOMEM;
-                *ret_session = selected;
-                selected = NULL;
-                *ret_path = path;
-                path = NULL;
-                return 0;
         }
 
-        if (peer_pid > 0 && sd_pid_get_session(peer_pid, &peer_session) >= 0) {
-                r = session_eligible(peer_session, uid, &path);
+        if (peer_pid <= 0)
+                return -ESRCH;
+        r = sd_pid_get_session(peer_pid, &peer_session);
+        if (r < 0 && r != -ENODATA)
+                return r;
+        if (r >= 0 && (!selected || !streq(peer_session, selected))) {
+                r = session_eligible(peer_session, uid, selected ? ret_peer_path : &path);
                 if (r < 0)
                         return r;
                 if (r == 0)
                         return -EACCES;
-                *ret_session = peer_session;
-                peer_session = NULL;
+                if (!selected) {
+                        selected = peer_session;
+                        peer_session = NULL;
+                }
+        }
+
+        if (selected) {
+                *ret_session = selected;
+                selected = NULL;
                 *ret_path = path;
                 path = NULL;
                 return 0;
@@ -287,6 +297,7 @@ static void verification_free(Verification *v) {
         free(v->reason);
         free(v->session);
         free(v->session_path);
+        free(v->peer_session_path);
         strv_free(v->candidate_sessions);
         free(v->candidate_path);
         free(v);
@@ -756,7 +767,12 @@ static int on_session_validated(sd_bus_message *message, void *userdata, sd_bus_
             sd_bus_message_at_end(message, true) <= 0 ||
             session_eligible(v->session, v->uid, NULL) != 1 || verification_expired(v))
                 verification_cancel(v);
-        else if (v->worker_finished)
+        else if (v->peer_session_path) {
+                free(v->peer_session_path);
+                v->peer_session_path = NULL;
+                if (verification_validate(v) < 0)
+                        verification_cancel(v);
+        } else if (v->worker_finished)
                 verification_complete(v);
         else if (verification_launch(v) < 0)
                 verification_cancel(v);
@@ -779,7 +795,8 @@ static int verification_validate(Verification *v) {
 #endif
         if (!g_bus)
                 return -ENOTCONN;
-        if ((r = sd_bus_message_new_method_call(g_bus, &message, "org.freedesktop.login1", v->session_path,
+        if ((r = sd_bus_message_new_method_call(g_bus, &message, "org.freedesktop.login1",
+                                                v->peer_session_path ?: v->session_path,
                                                 "org.freedesktop.DBus.Properties", "Get")) < 0 ||
             (r = sd_bus_message_append(message, "ss", "org.freedesktop.login1.Session", "LockedHint")) < 0)
                 return r;
@@ -944,7 +961,7 @@ static int verify_user(
                 bool messages,
                 bool contextual) {
 
-        _cleanup_free_ char *session = NULL, *session_object = NULL;
+        _cleanup_free_ char *session = NULL, *session_object = NULL, *peer_path = NULL;
         _cleanup_(sd_json_variant_unrefp) sd_json_variant *context = NULL;
         char **candidates = NULL;
         const char *requested, *reason;
@@ -981,7 +998,7 @@ static int verify_user(
                         return r == -ENOMEM ? r : sd_varlink_error_invalid_parameter_name(link, "context");
         }
 
-        r = select_session(peer, peer_pid, requested, &session, &session_object, &candidates);
+        r = select_session(peer, peer_pid, requested, &session, &session_object, &peer_path, &candidates);
         if (r < 0)
                 return sd_varlink_error(link, session_error(r), NULL);
 
@@ -1000,6 +1017,8 @@ static int verify_user(
         session = NULL;
         v->session_path = session_object;
         session_object = NULL;
+        v->peer_session_path = peer_path;
+        peer_path = NULL;
         v->candidate_sessions = candidates;
         v->selecting = true;
         v->reason = strdup(reason);
