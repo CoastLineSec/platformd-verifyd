@@ -124,6 +124,7 @@ static void test_parser(void) {
         static const char * const bad_audience[] = { "", "newline\n", "tab\t", "delete\177", "non-ascii\303\251" };
         sd_json_variant *value = NULL, *copy = NULL;
         char audience[VERIFY_CONTEXT_AUDIENCE_MAX + 2], *duplicate = NULL;
+        int r;
 
         value = context_new("service.example");
         assert(verify_context_parse(value, &copy) >= 0);
@@ -172,9 +173,12 @@ static void test_parser(void) {
         context_reject(value);
         value = sd_json_variant_unref(value);
         assert(asprintf(&duplicate, "{\"challengeHex\":\"%s\",\"audience\":\"a\",\"audience\":\"b\"}", challenge) >= 0);
-        assert(sd_json_parse(duplicate, 0, &value, NULL, NULL) >= 0);
-        context_reject(value);
-        value = sd_json_variant_unref(value);
+        r = sd_json_parse(duplicate, 0, &value, NULL, NULL);
+        assert(r >= 0 || r == -ENOTUNIQ);
+        if (r >= 0) {
+                context_reject(value);
+                value = sd_json_variant_unref(value);
+        }
         free(duplicate);
         assert(sd_json_parse("{}", 0, &value, NULL, NULL) >= 0);
         context_reject(value);
