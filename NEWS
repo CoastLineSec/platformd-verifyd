@@ -1,6 +1,33 @@
 platformd-verifyd NEWS
 ======================
 
+CHANGES WITH 0.1.7:
+
+        * platformd-verifyd now checks the caller's logind session even
+          when the caller explicitly names another session. Previously, a
+          caller in a remote, inactive or locked session could request
+          verification through another session of the same user. Both
+          sessions must now be eligible.
+
+          Requests from remote or inactive sessions now fail with
+          SessionNotEligible. If logind reports that either session is
+          locked during validation, the request is cancelled with
+          VerificationCancelled.
+
+          The caller's own session remains the default. A caller without
+          a session, e.g. a user service, may still name an eligible
+          session. If it does not, exactly one session of the user must
+          be eligible. Other session lookup errors now cause the request
+          to fail.
+
+        * platformd-verifyd now cancels pending verification requests when
+          the system prepares for sleep. New requests are refused with
+          SessionNotEligible until logind reports that the system is no
+          longer preparing for sleep. This also applies if the sleep state
+          is unknown. Cancelled requests must be issued again after resume.
+
+          No changes to the PAM configuration are required.
+
 CHANGES WITH 0.1.6:
 
         * platformd-verifyd now supplies an icon name when requesting a
