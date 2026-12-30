@@ -92,6 +92,8 @@ struct TrustSubmission {
 
 static sd_event *g_event;
 static sd_bus *g_bus;
+static sd_bus_slot *g_sleep_query;
+static int g_preparing_for_sleep = -1;
 static int g_listener_lock = -1;
 static Verification *g_verifications;
 static TrustSubmission *g_submissions;
@@ -955,6 +957,44 @@ static int verification_launch(Verification *v) {
         return r;
 }
 
+static int on_sleep_state(sd_bus_message *message, void *userdata, sd_bus_error *error) {
+        int preparing;
+
+        g_sleep_query = sd_bus_slot_unref(g_sleep_query);
+        if (sd_bus_message_is_method_error(message, NULL) ||
+            sd_bus_message_enter_container(message, 'v', "b") <= 0 ||
+            sd_bus_message_read(message, "b", &preparing) <= 0 ||
+            sd_bus_message_exit_container(message) < 0 ||
+            sd_bus_message_at_end(message, true) <= 0)
+                return 0;
+
+        g_preparing_for_sleep = preparing;
+        return 0;
+}
+
+static int query_sleep_state(sd_bus *bus) {
+        _cleanup_(sd_bus_message_unrefp) sd_bus_message *message = NULL;
+        int r;
+
+        if ((r = sd_bus_message_new_method_call(bus, &message, "org.freedesktop.login1",
+                                                "/org/freedesktop/login1", "org.freedesktop.DBus.Properties", "Get")) < 0 ||
+            (r = sd_bus_message_set_auto_start(message, false)) < 0 ||
+            (r = sd_bus_message_append(message, "ss", "org.freedesktop.login1.Manager", "PreparingForSleep")) < 0)
+                return r;
+
+        return sd_bus_call_async(bus, &g_sleep_query, message, on_sleep_state, NULL, 2U * 1000000U);
+}
+
+static bool sleep_blocks_verification(void) {
+#ifdef VERIFYD_TESTING
+        if (test_session_id())
+                return false;
+#endif
+        if (g_preparing_for_sleep < 0 && !g_sleep_query && g_bus)
+                (void) query_sleep_state(g_bus);
+        return g_preparing_for_sleep != 0;
+}
+
 static int verify_user(
                 sd_varlink *link,
                 sd_json_variant *parameters,
@@ -974,6 +1014,9 @@ static int verify_user(
         if (sd_varlink_get_peer_uid(link, &peer) < 0 ||
             sd_varlink_get_peer_pid(link, &peer_pid) < 0)
                 return sd_varlink_error(link, "io.platformd.Verify.PermissionDenied", NULL);
+
+        if (sleep_blocks_verification())
+                return sd_varlink_error(link, "io.platformd.Verify.SessionNotEligible", NULL);
 
         if (verification_for_uid(peer) || g_n_verifications >= VERIFY_MAX_INFLIGHT)
                 return sd_varlink_error(link, "io.platformd.Verify.Busy", NULL);
@@ -1106,11 +1149,15 @@ static int setup_varlink(sd_varlink_server *server, sd_event *event) {
         return sd_varlink_server_attach_event(server, event, 0);
 }
 
-static int on_dependency_lost(sd_bus_message *message, void *userdata, sd_bus_error *error) {
+static void verification_cancel_all(void) {
         for (Verification *v = g_verifications, *next; v; v = next) {
                 next = v->next;
                 verification_cancel(v);
         }
+}
+
+static int on_dependency_lost(sd_bus_message *message, void *userdata, sd_bus_error *error) {
+        verification_cancel_all();
         return sd_event_exit(g_event, EXIT_FAILURE);
 }
 
@@ -1118,13 +1165,47 @@ static int on_logind_owner_changed(sd_bus_message *message, void *userdata, sd_b
         const char *name, *old_owner, *new_owner;
 
         if (sd_bus_message_read(message, "sss", &name, &old_owner, &new_owner) <= 0 ||
-            !streq(name, "org.freedesktop.login1") || !*old_owner || streq(old_owner, new_owner))
+            !streq(name, "org.freedesktop.login1") || streq(old_owner, new_owner))
                 return 0;
-        for (Verification *v = g_verifications, *next; v; v = next) {
-                next = v->next;
-                verification_cancel(v);
-        }
+        g_sleep_query = sd_bus_slot_unref(g_sleep_query);
+        g_preparing_for_sleep = -1;
+        verification_cancel_all();
+        if (*new_owner)
+                (void) query_sleep_state(sd_bus_message_get_bus(message));
         return 0;
+}
+
+static int on_prepare_for_sleep(sd_bus_message *message, void *userdata, sd_bus_error *error) {
+        int start;
+
+        /* Directed signals need not match the sender constraint installed on the bus. */
+        if (sd_bus_message_get_destination(message) ||
+            !sd_bus_message_has_signature(message, "b") ||
+            sd_bus_message_read(message, "b", &start) <= 0)
+                return 0;
+
+        /* A pending property reply may predate this transition. */
+        g_sleep_query = sd_bus_slot_unref(g_sleep_query);
+        g_preparing_for_sleep = start;
+        if (start)
+                verification_cancel_all();
+        return 0;
+}
+
+static int watch_logind(sd_bus *bus) {
+        int r;
+
+        r = sd_bus_match_signal(bus, NULL, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                "org.freedesktop.DBus", "NameOwnerChanged", on_logind_owner_changed, NULL);
+        if (r < 0)
+                return r;
+
+        r = sd_bus_match_signal(bus, NULL, "org.freedesktop.login1", "/org/freedesktop/login1",
+                                "org.freedesktop.login1.Manager", "PrepareForSleep", on_prepare_for_sleep, NULL);
+        if (r < 0)
+                return r;
+
+        return query_sleep_state(bus);
 }
 
 int main(int argc, char *argv[]) {
@@ -1215,8 +1296,7 @@ int main(int argc, char *argv[]) {
         if (r >= 0)
                 r = sd_bus_attach_event(bus, event, SD_EVENT_PRIORITY_NORMAL);
         if (r >= 0)
-                r = sd_bus_match_signal(bus, NULL, "org.freedesktop.DBus", "/org/freedesktop/DBus",
-                                         "org.freedesktop.DBus", "NameOwnerChanged", on_logind_owner_changed, NULL);
+                r = watch_logind(bus);
         if (r >= 0)
                 r = sd_bus_match_signal(bus, NULL, NULL, "/org/freedesktop/DBus/Local",
                                          "org.freedesktop.DBus.Local", "Disconnected", on_dependency_lost, NULL);
@@ -1263,6 +1343,7 @@ int main(int argc, char *argv[]) {
         }
         while (g_submissions)
                 trust_submission_free(g_submissions);
+        g_sleep_query = sd_bus_slot_unref(g_sleep_query);
         g_bus = NULL;
         if (g_listener_lock >= 0)
                 close(g_listener_lock);

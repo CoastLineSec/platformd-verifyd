@@ -136,7 +136,9 @@
     and eight system-wide may run concurrently. Further requests are refused
     with <constant>Busy</constant>. The worker is terminated
     when its client disconnects, the target session becomes ineligible, or the
-    service deadline expires. Remaining forked descendants are terminated and
+    service deadline expires. Loss of logind or preparation for sleep cancels
+    all pending requests. Verification must be requested again after resume.
+    Remaining forked descendants are terminated and
     reaped before the request completes or its concurrency slot is released.
     This includes helpers that create separate process sessions.</para>
 
@@ -152,7 +154,10 @@
     <para><constant>NoSession</constant> is returned if no logind session can be
     resolved. <constant>AmbiguousSession</constant> is returned if more than one
     eligible session remains. <constant>SessionNotEligible</constant> is returned
-    if the caller's session or an explicitly named session is ineligible.
+    if the caller's session or an explicitly named session is ineligible,
+    the system is preparing for sleep, or the sleep state is unknown.
+    The service reads <varname>PreparingForSleep</varname> at startup and
+    when logind acquires its bus name.
     <constant>PromptUnavailable</constant> reports that a compatible password
     agent could not accept a prompt. <constant>VerificationTimedOut</constant>
     and <constant>VerificationCancelled</constant> report deadline and

@@ -50,7 +50,13 @@ service, not the factor used. A lost connection does not establish success.
 ## Cancellation and reporting
 
 Close the connection to cancel an outstanding call. The service also
-cancels verification if the session becomes ineligible. A new request for
+cancels verification if the session becomes ineligible, logind disappears,
+or the system prepares to sleep. Pending requests do not resume on wake.
+New requests fail with `SessionNotEligible` while the system prepares to
+sleep or the sleep state is unknown. The service reads `PreparingForSleep`
+at startup and whenever logind acquires its bus name.
+
+Cancelled requests do not record a successful verification. A new request for
 the same UID may return `Busy` until the previous worker has exited.
 
 Event submission to `platformd-trustd` is asynchronous. A successful reply

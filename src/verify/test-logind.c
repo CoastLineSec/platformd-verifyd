@@ -8,16 +8,24 @@
 #define sd_session_get_state test_session_get_state
 #define sd_session_is_active test_session_is_active
 #define sd_session_is_remote test_session_is_remote
+#define sd_varlink_connect_address test_trust_connect
 #define main verifyd_main
 #include "verifyd.c"
 #undef main
 
 #define TEST_PATH "/org/freedesktop/login1/session/test"
+#define SLEEP_SIGNAL "/org/freedesktop/login1", "org.freedesktop.login1.Manager", "PrepareForSleep"
 
 static bool locked, delayed, accepted;
 static const char *result_error;
 static const char *session_state = "active";
 static sd_bus_message *pending;
+static unsigned submissions;
+
+int test_trust_connect(sd_varlink **ret, const char *address) {
+        submissions++;
+        return -ENOENT;
+}
 
 int test_session_get_uid(const char *session, uid_t *uid) {
         *uid = getuid();
@@ -69,7 +77,7 @@ static int get_property(sd_bus_message *message, void *userdata, sd_bus_error *e
         return sd_bus_reply_method_return(message, "v", "b", locked);
 }
 
-static void start_validation(uint64_t timeout) {
+static Verification *new_verification(uint64_t timeout) {
         Verification *v = calloc(1, sizeof *v);
 
         assert(v);
@@ -79,8 +87,6 @@ static void start_validation(uint64_t timeout) {
         v->session_path = strdup(TEST_PATH);
         assert(v->user && v->session && v->session_path);
         v->uid = getuid();
-        v->worker_finished = true;
-        v->result_status = EXIT_SUCCESS;
         assert(sd_event_add_time_relative(g_event, &v->timeout, CLOCK_BOOTTIME,
                                          timeout, 0, on_verify_timeout, v) >= 0);
         assert(sd_event_source_get_time(v->timeout, &v->deadline_usec) >= 0);
@@ -89,6 +95,15 @@ static void start_validation(uint64_t timeout) {
         g_n_verifications = 1;
         accepted = false;
         result_error = NULL;
+        submissions = 0;
+        return v;
+}
+
+static void start_validation(uint64_t timeout) {
+        Verification *v = new_verification(timeout);
+
+        v->worker_finished = true;
+        v->result_status = EXIT_SUCCESS;
         assert(verification_validate(v) >= 0);
 }
 
@@ -104,6 +119,97 @@ static void await_request(void) {
         assert(pending);
 }
 
+static sd_varlink *prompt;
+
+static int on_ask(sd_varlink *link, sd_json_variant *parameters, sd_varlink_method_flags_t flags, void *userdata) {
+        assert(!prompt);
+        prompt = sd_varlink_ref(link);
+        return 1;
+}
+
+static void on_prompt_disconnect(sd_varlink_server *server, sd_varlink *link, void *userdata) {
+        assert(prompt == link);
+        prompt = sd_varlink_unref(prompt);
+}
+
+static void test_sleep_during_prompt(sd_bus *sender) {
+        _cleanup_(sd_varlink_server_unrefp) sd_varlink_server *server = NULL;
+        _cleanup_free_ char *address = NULL;
+        Verification *v;
+        sigset_t mask, saved;
+
+        assert(getenv("XDG_RUNTIME_DIR"));
+        assert(asprintf(&address, "%s/prompt", getenv("XDG_RUNTIME_DIR")) >= 0);
+        assert(sd_varlink_server_new(&server, 0) >= 0);
+        assert(sd_varlink_server_bind_method(server, "io.systemd.AskPassword.Ask", on_ask) >= 0);
+        assert(sd_varlink_server_bind_disconnect(server, on_prompt_disconnect) >= 0);
+        assert(sd_varlink_server_listen_address(server, address, 0600) >= 0);
+        assert(sd_varlink_server_attach_event(server, g_event, 0) >= 0);
+        sigemptyset(&mask);
+        sigaddset(&mask, SIGCHLD);
+        assert(sigprocmask(SIG_BLOCK, &mask, &saved) >= 0);
+        v = new_verification(5000000);
+        v->pid = verify_worker_fork(-1);
+        assert(v->pid >= 0);
+        if (v->pid == 0) {
+                VerifyConversationContext context = { .address = address, .timeout_usec = 5000000 };
+                const struct pam_message ask = { PAM_PROMPT_ECHO_OFF, "Test" };
+                const struct pam_message *messages[] = { &ask };
+                struct pam_response *response = NULL;
+
+                (void) verify_pam_conversation(1, messages, &response, &context);
+                _exit(EXIT_FAILURE);
+        }
+        assert(sd_event_add_child(g_event, &v->worker, v->pid, WEXITED, on_verify_done, v) >= 0);
+        for (unsigned i = 0; !prompt && i < 300; i++)
+                assert(sd_event_run(g_event, 10000) >= 0);
+        assert(prompt);
+        assert(sd_bus_emit_signal(sender, SLEEP_SIGNAL, "b", true) >= 0);
+        await_completion();
+        assert(!accepted && streq(result_error, "io.platformd.Verify.VerificationCancelled"));
+        assert(submissions == 0);
+        for (unsigned i = 0; prompt && i < 300; i++)
+                assert(sd_event_run(g_event, 10000) >= 0);
+        assert(!prompt);
+        assert(sigprocmask(SIG_SETMASK, &saved, NULL) >= 0);
+}
+
+static void test_sleep_during_completion(sd_bus *sender) {
+        _cleanup_(sd_bus_flush_close_unrefp) sd_bus *other = NULL;
+        _cleanup_(sd_bus_message_unrefp) sd_bus_message *direct = NULL;
+        const char *destination;
+
+        delayed = true;
+        start_validation(2000000);
+        await_request();
+        assert(sd_bus_emit_signal(sender, SLEEP_SIGNAL, "b", true) >= 0);
+        assert(sd_bus_reply_method_return(pending, "v", "b", false) >= 0);
+        pending = sd_bus_message_unref(pending);
+        await_completion();
+        assert(!accepted && streq(result_error, "io.platformd.Verify.VerificationCancelled"));
+        assert(submissions == 0);
+
+        assert(sd_bus_emit_signal(sender, SLEEP_SIGNAL, "b", false) >= 0);
+        start_validation(2000000);
+        await_request();
+        assert(sd_bus_open_user(&other) >= 0);
+        assert(sd_bus_emit_signal(other, SLEEP_SIGNAL, "b", true) >= 0);
+        assert(sd_bus_get_unique_name(g_bus, &destination) >= 0);
+        assert(sd_bus_message_new_signal(other, &direct, SLEEP_SIGNAL) >= 0);
+        assert(sd_bus_message_set_destination(direct, destination) >= 0);
+        assert(sd_bus_message_append(direct, "b", true) >= 0);
+        assert(sd_bus_send(other, direct, NULL) >= 0);
+        assert(sd_bus_get_name_creds(other, "org.freedesktop.login1", 0, NULL) >= 0);
+        assert(sd_bus_emit_signal(sender, SLEEP_SIGNAL, "bb", true, true) >= 0);
+        assert(sd_bus_emit_signal(sender, SLEEP_SIGNAL, "s", "true") >= 0);
+        assert(sd_bus_emit_signal(sender, SLEEP_SIGNAL, "b", false) >= 0);
+        assert(sd_bus_reply_method_return(pending, "v", "b", false) >= 0);
+        pending = sd_bus_message_unref(pending);
+        await_completion();
+        assert(accepted && !result_error && submissions == 1);
+        delayed = false;
+}
+
 int main(void) {
         sd_bus *sender = NULL;
 
@@ -114,8 +220,10 @@ int main(void) {
         assert(sd_bus_request_name(sender, "org.freedesktop.login1", 0) >= 0);
         assert(sd_bus_open_user(&g_bus) >= 0);
         assert(sd_bus_attach_event(g_bus, g_event, 0) >= 0);
-        assert(sd_bus_match_signal(g_bus, NULL, "org.freedesktop.DBus", "/org/freedesktop/DBus",
-                                   "org.freedesktop.DBus", "NameOwnerChanged", on_logind_owner_changed, NULL) >= 0);
+        assert(watch_logind(g_bus) >= 0);
+
+        test_sleep_during_prompt(sender);
+        test_sleep_during_completion(sender);
 
         start_validation(2000000);
         await_completion();

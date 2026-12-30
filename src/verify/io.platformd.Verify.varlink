@@ -19,8 +19,10 @@ interface io.platformd.Verify
 # trusted client. The PAM conversation runs in a worker and the reply arrives
 # when the factor completes. One request per user may run at a time, with a
 # bounded number across the machine. The request is cancelled when its client
-# disconnects or the target session becomes ineligible. verified is the outcome,
-# and method is the PAM service that ran.
+# disconnects or the target session becomes ineligible. Loss of logind or
+# preparation for sleep cancels all pending requests. New requests fail with
+# SessionNotEligible until logind reports that the system is not preparing
+# for sleep. verified is the outcome, and method is the PAM service that ran.
 method VerifyUser(
         sessionId: string,
         reason: string

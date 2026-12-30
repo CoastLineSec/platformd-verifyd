@@ -19,6 +19,8 @@
 #undef main
 
 #define SESSION_PATH "/org/freedesktop/login1/session/"
+#define MANAGER_PATH "/org/freedesktop/login1"
+#define SLEEP_SIGNAL MANAGER_PATH, "org.freedesktop.login1.Manager", "PrepareForSleep"
 
 static bool first_locked, second_locked, malformed, unavailable, delayed, relock, accepted;
 static bool second_remote, second_inactive;
@@ -28,6 +30,8 @@ static const char *peer_session, *result_error;
 static const char *first_state = "active", *second_state = "active", *session_class = "user";
 static char completed_session[32];
 static sd_bus_message *pending;
+static bool preparing, fail_sleep, delay_sleep;
+static unsigned sleep_queries;
 
 int test_session_get_uid(const char *session, uid_t *uid) {
         if (!streq(session, "first") && !streq(session, "second"))
@@ -116,6 +120,21 @@ static int get_property(sd_bus_message *message, void *userdata, sd_bus_error *e
 
         if (!sd_bus_message_is_method_call(message, "org.freedesktop.DBus.Properties", "Get"))
                 return 0;
+        if (streq(sd_bus_message_get_path(message), MANAGER_PATH)) {
+                const char *interface, *name;
+
+                assert(sd_bus_message_read(message, "ss", &interface, &name) > 0);
+                assert(streq(interface, "org.freedesktop.login1.Manager") && streq(name, "PreparingForSleep"));
+                sleep_queries++;
+                if (delay_sleep) {
+                        assert(!pending);
+                        pending = sd_bus_message_ref(message);
+                        return 1;
+                }
+                if (fail_sleep)
+                        return sd_bus_reply_method_errorf(message, SD_BUS_ERROR_FAILED, "Unavailable");
+                return sd_bus_reply_method_return(message, "v", "b", preparing);
+        }
         first = streq(sd_bus_message_get_path(message), SESSION_PATH "first");
         if (first)
                 first_queries++;
@@ -237,6 +256,68 @@ static void test_peer_selection(void) {
         peer_session = NULL;
 }
 
+static void await_sleep_state(int expected, unsigned queries) {
+        for (unsigned i = 0; i < 500 && (g_preparing_for_sleep != expected ||
+                                        sleep_queries < queries || g_sleep_query); i++)
+                assert(sd_event_run(g_event, 10000) >= 0);
+        assert(g_preparing_for_sleep == expected && sleep_queries == queries && !g_sleep_query);
+}
+
+static void check_admission(bool allow) {
+        start_request("first", 5000000);
+        if (allow) {
+                await_completion();
+                assert(accepted && !result_error);
+        } else {
+                assert(!g_verifications && !accepted && result_error);
+                assert(streq(result_error, "io.platformd.Verify.SessionNotEligible"));
+                assert(!first_queries && !second_queries && !enumerations);
+        }
+}
+
+static void test_sleep_admission(sd_bus *sender) {
+        preparing = true;
+        assert(watch_logind(g_bus) >= 0);
+        check_admission(false);
+        await_sleep_state(1, 1);
+        check_admission(false);
+
+        assert(sd_bus_release_name(sender, "org.freedesktop.login1") >= 0);
+        await_sleep_state(-1, 1);
+        preparing = false;
+        assert(sd_bus_request_name(sender, "org.freedesktop.login1", 0) >= 0);
+        await_sleep_state(0, 2);
+        check_admission(true);
+
+        assert(sd_bus_emit_signal(sender, SLEEP_SIGNAL, "b", true) >= 0);
+        await_sleep_state(1, 2);
+        check_admission(false);
+        assert(sd_bus_emit_signal(sender, SLEEP_SIGNAL, "b", false) >= 0);
+        await_sleep_state(0, 2);
+        check_admission(true);
+
+        assert(sd_bus_release_name(sender, "org.freedesktop.login1") >= 0);
+        await_sleep_state(-1, 2);
+        fail_sleep = true;
+        assert(sd_bus_request_name(sender, "org.freedesktop.login1", 0) >= 0);
+        await_sleep_state(-1, 3);
+        fail_sleep = false;
+        delay_sleep = true;
+        check_admission(false);
+        await_request();
+        assert(sd_bus_emit_signal(sender, SLEEP_SIGNAL, "b", true) >= 0);
+        for (unsigned i = 0; i < 100 && g_preparing_for_sleep != 1; i++)
+                assert(sd_event_run(g_event, 10000) >= 0);
+        assert(g_preparing_for_sleep == 1 && !g_sleep_query);
+        assert(sd_bus_reply_method_return(pending, "v", "b", false) >= 0);
+        pending = sd_bus_message_unref(pending);
+        delay_sleep = false;
+        check_admission(false);
+        assert(sd_bus_emit_signal(sender, SLEEP_SIGNAL, "b", false) >= 0);
+        await_sleep_state(0, 4);
+        check_admission(true);
+}
+
 int main(void) {
         sd_bus *sender = NULL;
 
@@ -261,11 +342,11 @@ int main(void) {
         assert(sd_bus_attach_event(sender, g_event, 0) >= 0);
         assert(sd_bus_add_object(sender, NULL, SESSION_PATH "first", get_property, NULL) >= 0);
         assert(sd_bus_add_object(sender, NULL, SESSION_PATH "second", get_property, NULL) >= 0);
+        assert(sd_bus_add_object(sender, NULL, MANAGER_PATH, get_property, NULL) >= 0);
         assert(sd_bus_request_name(sender, "org.freedesktop.login1", 0) >= 0);
         assert(sd_bus_open_user(&g_bus) >= 0);
         assert(sd_bus_attach_event(g_bus, g_event, 0) >= 0);
-        assert(sd_bus_match_signal(g_bus, NULL, "org.freedesktop.DBus", "/org/freedesktop/DBus",
-                                   "org.freedesktop.DBus", "NameOwnerChanged", on_logind_owner_changed, NULL) >= 0);
+        test_sleep_admission(sender);
 
         test_peer_selection();
 
